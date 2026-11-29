@@ -1,30 +1,55 @@
-import cv2  # OpenCV
-from ultralytics import YOLO  # YOLOv8
+import time
 
+import cv2
+import mediapipe as mp
+from ultralytics import YOLO
 
 
 def main():
-    modelo = YOLO("yolo26n.pt")  # carrega o modelo
-    camara = cv2.VideoCapture(0)  # 0 = primeira câmara
+    modelo = YOLO("yolo26n.pt")
 
+    opcoes = mp.tasks.vision.GestureRecognizerOptions(
+        base_options=mp.tasks.BaseOptions(
+            model_asset_path="gesture_recognizer.task"
+        ),
+        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+    )
+
+    camara = cv2.VideoCapture(0)
     if not camara.isOpened():
         print("Não consegui abrir a câmara.")
         return
 
-    while True:  # repete para cada fotograma
-        ok, frame = camara.read()  # lê uma imagem
-        if not ok:
-            break
+    with mp.tasks.vision.GestureRecognizer.create_from_options(opcoes) as gestos:
+        while True:
+            ok, frame = camara.read()
+            if not ok:
+                break
 
-        resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
-        imagem = resultados[0].plot()  # cópia com as caixas desenhadas
-        cv2.imshow("Posto de Seguranca", imagem)
+            # Pessoas (YOLO)
+            resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
+            imagem = resultados[0].plot()
 
-        if cv2.waitKey(1) & 0xFF == ord("q"):  # "q" para sair
-            break
+            # Gestos (MediaPipe), sobre a imagem original
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            mp_imagem = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            tempo_ms = int(time.monotonic() * 1000)
+            resultado = gestos.recognize_for_video(mp_imagem, tempo_ms)
 
-    camara.release()  # liberta a câmara
+            # Reação ao gesto
+            if resultado.gestures:
+                gesto = resultado.gestures[0][0].category_name
+                if gesto == "Open_Palm":
+                    cv2.putText(imagem, "MAO ABERTA", (20, 50),
+                                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
+
+            cv2.imshow("Posto de Seguranca", imagem)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+
+    camara.release()
     cv2.destroyAllWindows()
 
+
 if __name__ == "__main__":
-    main()  # o programa começa aqui
+    main()
