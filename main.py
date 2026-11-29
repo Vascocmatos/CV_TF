@@ -1,6 +1,10 @@
 import cv2  # OpenCV
+from ultralytics import YOLO  # YOLOv8
+
+
 
 def main():
+    modelo = YOLO("yolo26n.pt")  # carrega o modelo
     camara = cv2.VideoCapture(0)  # 0 = primeira câmara
 
     if not camara.isOpened():
@@ -12,7 +16,9 @@ def main():
         if not ok:
             break
 
-        cv2.imshow("Posto de Seguranca", frame)  # mostra-a
+        resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
+        imagem = resultados[0].plot()  # cópia com as caixas desenhadas
+        cv2.imshow("Posto de Seguranca", imagem)
 
         if cv2.waitKey(1) & 0xFF == ord("q"):  # "q" para sair
             break
