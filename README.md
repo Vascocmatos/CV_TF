@@ -4,8 +4,10 @@
 Projeto de Computação Visual 2026/27 (proposta adaptada, ainda por aprovar).
 
 ## Estado atual
-- Deteção de pessoas na webcam (YOLO26n pré-treinado)
-- Reconhecimento da mão aberta, com aviso no ecrã (MediaPipe)
+- Deteção de pessoas na webcam (YOLO26n pré-treinado).
+- Face Landmarker deteta uma face e posiciona sobre ela um capacete virtual 2D
+  aproximado, seguindo a inclinação da cabeça.
+- Reconhecimento da mão aberta com aviso no ecrã; ainda não controla o capacete.
 
 ## Instalação (Windows)
 ```
@@ -15,6 +17,8 @@ python -m venv .venv
 
 ## Modelos
 - `yolo26n.pt`: descarregado automaticamente pela Ultralytics.
+- `face_landmarker.task`: modelo do Face Landmarker incluído no repositório
+  ([origem oficial](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)).
 - `gesture_recognizer.task`: descarregar em
   https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer
   (secção Models) e colocar junto do `main.py`.
