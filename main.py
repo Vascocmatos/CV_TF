@@ -136,9 +136,9 @@ def main():
                 if capacete_visivel
                 else "CAPACETE VIRTUAL: OCULTO"
             )
-            cv2.putText(imagem, estado_capacete, (20, 90),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
-
+            cv2.putText(imagem, estado_capacete, (10, 450),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+            
             cv2.imshow("Posto de Seguranca", imagem)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
@@ -149,3 +149,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
