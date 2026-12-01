@@ -9,6 +9,9 @@ Projeto de Computação Visual 2026/27 (proposta adaptada, ainda por aprovar).
   aproximado, seguindo a inclinação da cabeça.
 - Manter a mão aberta durante 0,6 segundos alterna a visibilidade do capacete.
   Só volta a alternar depois de a mão deixar de ser reconhecida.
+- Manter o gesto de vitória durante 0,6 segundos alterna a cor do capacete
+  entre amarelo e verde; também é necessário deixar de ser reconhecido antes
+  de voltar a mudar a cor.
 - A imagem da webcam é espelhada para tornar a interação mais intuitiva.
 
 ## Instalação (Windows)
