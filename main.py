@@ -31,6 +31,39 @@ class GestoMantido:
         return None
 
 
+def gesto_de_encerramento(maos):
+    dedos = ((8, 6), (16, 14), (20, 18))
+
+    for mao in maos:
+        if len(mao) < 21:
+            continue
+
+        def distancia(indice_a, indice_b):
+            ponto_a = mao[indice_a]
+            ponto_b = mao[indice_b]
+            return np.hypot(ponto_a.x - ponto_b.x, ponto_a.y - ponto_b.y)
+
+        dedo_medio_estendido = (
+            distancia(0, 12) > distancia(0, 10) * 1.25
+        )
+        outros_dedos_recolhidos = all(
+            distancia(0, ponta) < distancia(0, articulacao) * 1.15
+            for ponta, articulacao in dedos
+        )
+        polegar_recolhido = (
+            distancia(0, 4) < distancia(0, 3) * 1.15
+        )
+
+        if (
+            dedo_medio_estendido
+            and outros_dedos_recolhidos
+            and polegar_recolhido
+        ):
+            return True
+
+    return False
+
+
 def desenhar_capacete_virtual(imagem, pontos_faciais, cor=(0, 200, 255)):
     altura, largura = imagem.shape[:2]
 
@@ -125,6 +158,11 @@ def main():
                 if resultado.gestures
                 else None
             )
+            if gesto == "None":
+                gesto = None
+            if gesto_de_encerramento(resultado.hand_landmarks):
+                gesto = "Encerrar"
+
             gesto_acionado = gesto_mantido.atualizar(gesto, instante)
             if gesto_acionado == "Open_Palm":
                 capacete_visivel = not capacete_visivel
@@ -134,6 +172,8 @@ def main():
                     if cor_capacete == (0, 200, 255)
                     else (0, 200, 255)
                 )
+            elif gesto_acionado == "Encerrar":
+                break
 
             if capacete_visivel and resultado_face.face_landmarks:
                 desenhar_capacete_virtual(
