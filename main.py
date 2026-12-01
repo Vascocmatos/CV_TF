@@ -6,6 +6,29 @@ import numpy as np
 from ultralytics import YOLO
 
 
+class AlternadorCapacete:
+    def __init__(self, tempo_espera=0.6):
+        self.visivel = True
+        self.tempo_espera = tempo_espera
+        self.inicio_mao_aberta = None
+        self.acionado = False
+
+    def atualizar(self, gesto, instante):
+        if gesto != "Open_Palm":
+            self.inicio_mao_aberta = None
+            self.acionado = False
+        elif self.inicio_mao_aberta is None:
+            self.inicio_mao_aberta = instante
+        elif (
+            not self.acionado
+            and instante - self.inicio_mao_aberta >= self.tempo_espera
+        ):
+            self.visivel = not self.visivel
+            self.acionado = True
+
+        return self.visivel
+
+
 def desenhar_capacete_virtual(imagem, pontos_faciais):
     altura, largura = imagem.shape[:2]
 
@@ -27,10 +50,10 @@ def desenhar_capacete_virtual(imagem, pontos_faciais):
     centro = ponto(10) - cima * largura_cabeca * 0.04
 
     forma = [
-        (-0.56, 0.06), (-0.54, -0.14), (-0.38, -0.31),
-        (0.0, -0.37), (0.38, -0.31), (0.54, -0.14),
-        (0.56, 0.06), (0.76, 0.11), (0.76, 0.18),
-        (-0.76, 0.18), (-0.76, 0.11),
+        (-0.56, -0.06), (-0.54, 0.14), (-0.38, 0.31),
+        (0.0, 0.37), (0.38, 0.31), (0.54, 0.14),
+        (0.56, -0.06), (0.76, -0.11), (0.76, -0.18),
+        (-0.76, -0.18), (-0.76, -0.11),
     ]
     poligono = np.array([
         np.round(centro + eixo * x * largura_cabeca
@@ -67,6 +90,8 @@ def main():
         print("Não consegui abrir a câmara.")
         return
 
+    alternador_capacete = AlternadorCapacete()
+
     with (
         mp.tasks.vision.FaceLandmarker.create_from_options(opcoes_face) as face_landmarker,
         mp.tasks.vision.GestureRecognizer.create_from_options(opcoes) as gestos,
@@ -76,6 +101,8 @@ def main():
             if not ok:
                 break
 
+            frame = cv2.flip(frame, 1)
+
             # Pessoas (YOLO)
             resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
             imagem = resultados[0].plot()
@@ -83,21 +110,34 @@ def main():
             # Gestos (MediaPipe), sobre a imagem original
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_imagem = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-            tempo_ms = int(time.monotonic() * 1000)
+            instante = time.monotonic()
+            tempo_ms = int(instante * 1000)
             resultado_face = face_landmarker.detect_for_video(mp_imagem, tempo_ms)
             resultado = gestos.recognize_for_video(mp_imagem, tempo_ms)
 
-            if resultado_face.face_landmarks:
+            gesto = (
+                resultado.gestures[0][0].category_name
+                if resultado.gestures
+                else None
+            )
+            capacete_visivel = alternador_capacete.atualizar(gesto, instante)
+
+            if capacete_visivel and resultado_face.face_landmarks:
                 desenhar_capacete_virtual(
                     imagem, resultado_face.face_landmarks[0]
                 )
 
-            # Reação ao gesto
-            if resultado.gestures:
-                gesto = resultado.gestures[0][0].category_name
-                if gesto == "Open_Palm":
-                    cv2.putText(imagem, "MAO ABERTA", (20, 50),
-                                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
+            if gesto == "Open_Palm":
+                cv2.putText(imagem, "MAO ABERTA - MANTER PARA ALTERNAR",
+                            (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                            (0, 255, 0), 2)
+            estado_capacete = (
+                "CAPACETE VIRTUAL: VISIVEL"
+                if capacete_visivel
+                else "CAPACETE VIRTUAL: OCULTO"
+            )
+            cv2.putText(imagem, estado_capacete, (20, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
 
             cv2.imshow("Posto de Seguranca", imagem)
             if cv2.waitKey(1) & 0xFF == ord("q"):

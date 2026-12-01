@@ -7,7 +7,9 @@ Projeto de Computação Visual 2026/27 (proposta adaptada, ainda por aprovar).
 - Deteção de pessoas na webcam (YOLO26n pré-treinado).
 - Face Landmarker deteta uma face e posiciona sobre ela um capacete virtual 2D
   aproximado, seguindo a inclinação da cabeça.
-- Reconhecimento da mão aberta com aviso no ecrã; ainda não controla o capacete.
+- Manter a mão aberta durante 0,6 segundos alterna a visibilidade do capacete.
+  Só volta a alternar depois de a mão deixar de ser reconhecida.
+- A imagem da webcam é espelhada para tornar a interação mais intuitiva.
 
 ## Instalação (Windows)
 ```
