@@ -31,43 +31,89 @@ class GestoNoInicio:
         return False
 
 
-def desenhar_capacete_virtual(imagem, pontos_faciais, cor=(0, 200, 255)):
+PONTOS_MODELO_FACE = np.array(
+    [
+        (0.0, 0.0, 0.0),          # ponta do nariz
+        (0.0, 330.0, -65.0),      # queixo
+        (-225.0, -170.0, -135.0), # canto exterior do olho esquerdo
+        (225.0, -170.0, -135.0),  # canto exterior do olho direito
+        (-150.0, 150.0, -125.0),  # canto esquerdo da boca
+        (150.0, 150.0, -125.0),   # canto direito da boca
+    ],
+    dtype=np.float32,
+)
+
+DESLOCAMENTO_VERTICAL_CAPACETE = -80.0
+PONTOS_CAPACETE = np.array(
+    [
+        (-360, -180, -65), (-350, -270, -100), (-285, -365, -140),
+        (-180, -425, -165), (0, -445, -175), (180, -425, -165),
+        (285, -365, -140), (350, -270, -100), (360, -180, -65),
+        (420, -165, -20), (420, -140, -10), (-420, -140, -10),
+        (-420, -165, -20),
+        (0, -435, -165), (0, -300, -115), (0, -185, -65),
+        (-410, -153, -18), (410, -153, -18),
+    ],
+    dtype=np.float32,
+) + np.array((0.0, DESLOCAMENTO_VERTICAL_CAPACETE, 0.0), dtype=np.float32)
+
+
+def desenhar_capacete_virtual(
+    imagem, pontos_faciais, cor=(0, 200, 255), pontos_suavizados=None
+):
     altura, largura = imagem.shape[:2]
 
     def ponto(indice):
         marco = pontos_faciais[indice]
         return np.array([marco.x * largura, marco.y * altura], dtype=float)
 
-    temporal_esquerda = ponto(127)
-    temporal_direita = ponto(356)
-    vetor = temporal_direita - temporal_esquerda
-    largura_cabeca = np.linalg.norm(vetor)
-    if largura_cabeca < 1:
-        return
+    indices = (1, 152, 33, 263, 61, 291)
+    pontos_imagem = []
+    for indice in indices:
+        x, y = ponto(indice)
+        pontos_imagem.append((largura - 1 - x, y))
+    pontos_imagem = np.array(pontos_imagem, dtype=np.float32)
+    distancia_focal = float(largura)
+    camera = np.array(
+        [
+            [distancia_focal, 0, largura / 2],
+            [0, distancia_focal, altura / 2],
+            [0, 0, 1],
+        ],
+        dtype=np.float32,
+    )
+    distorcao = np.zeros((4, 1), dtype=np.float32)
+    pose_valida, rotacao, translacao = cv2.solvePnP(
+        PONTOS_MODELO_FACE,
+        pontos_imagem,
+        camera,
+        distorcao,
+        flags=cv2.SOLVEPNP_ITERATIVE,
+    )
+    if not pose_valida:
+        return None
 
-    eixo = vetor / largura_cabeca
-    if eixo[0] < 0:
-        eixo = -eixo
-    cima = np.array([eixo[1], -eixo[0]])
-    centro = ponto(10) - cima * largura_cabeca * 0.04
+    projetados, _ = cv2.projectPoints(
+        PONTOS_CAPACETE, rotacao, translacao, camera, distorcao
+    )
+    projetados = projetados.reshape(-1, 2)
+    projetados[:, 0] = largura - 1 - projetados[:, 0]
+    if pontos_suavizados is not None:
+        projetados = 0.65 * projetados + 0.35 * pontos_suavizados
+    projetados = np.round(projetados).astype(np.int32)
 
-    forma = [
-        (-0.56, -0.06), (-0.54, 0.14), (-0.38, 0.31),
-        (0.0, 0.37), (0.38, 0.31), (0.54, 0.14),
-        (0.56, -0.06), (0.76, -0.11), (0.76, -0.18),
-        (-0.76, -0.18), (-0.76, -0.11),
-    ]
-    poligono = np.array([
-        np.round(centro + eixo * x * largura_cabeca
-                 + cima * y * largura_cabeca).astype(int)
-        for x, y in forma
-    ])
+    casco = projetados[:13]
+    costura = projetados[13:16]
+    pala = projetados[16:18]
 
     camada = imagem.copy()
     contorno = tuple(int(componente * 0.75) for componente in cor)
-    cv2.fillPoly(camada, [poligono], cor)
+    cv2.fillPoly(camada, [casco], cor)
     cv2.addWeighted(camada, 0.65, imagem, 0.35, 0, imagem)
-    cv2.polylines(imagem, [poligono], True, contorno, 2)
+    cv2.polylines(imagem, [casco], True, contorno, 2)
+    cv2.polylines(imagem, [costura], False, contorno, 2)
+    cv2.line(imagem, tuple(pala[0]), tuple(pala[1]), contorno, 2)
+    return projetados.astype(np.float32)
 
 
 def main():
@@ -97,6 +143,7 @@ def main():
     gesto_victory = GestoNoInicio("Victory")
     capacete_visivel = True
     cor_capacete = (0, 200, 255)
+    pontos_capacete_suavizados = None
 
     with (
         mp.tasks.vision.FaceLandmarker.create_from_options(opcoes_face) as face_landmarker,
@@ -138,9 +185,14 @@ def main():
                 )
 
             if capacete_visivel and resultado_face.face_landmarks:
-                desenhar_capacete_virtual(
-                    imagem, resultado_face.face_landmarks[0], cor_capacete
+                pontos_capacete_suavizados = desenhar_capacete_virtual(
+                    imagem,
+                    resultado_face.face_landmarks[0],
+                    cor_capacete,
+                    pontos_capacete_suavizados,
                 )
+            else:
+                pontos_capacete_suavizados = None
 
             if gesto == "Open_Palm":
                 cv2.putText(imagem, "MAO ABERTA - ALTERNAR CAPACETE",
