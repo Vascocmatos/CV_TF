@@ -7,6 +7,8 @@ from ultralytics import YOLO
 
 
 class GestoNoInicio:
+    """Gera um único evento por reconhecimento contínuo de um gesto."""
+
     def __init__(self, nome_gesto, tempo_liberacao=0.25):
         self.nome_gesto = nome_gesto
         self.tempo_liberacao = tempo_liberacao
@@ -14,6 +16,7 @@ class GestoNoInicio:
         self.inicio_liberacao = None
 
     def atualizar(self, gesto, instante):
+        """Ativa na deteção inicial e rearma após o gesto desaparecer."""
         if gesto == self.nome_gesto:
             self.inicio_liberacao = None
             if not self.ativo:
@@ -31,6 +34,9 @@ class GestoNoInicio:
         return False
 
 
+# Modelo facial 3D de referência aproximado, centrado na ponta do nariz.
+# Os seis índices correspondem, por ordem, ao nariz, queixo, cantos exteriores
+# dos olhos e cantos da boca. As unidades são relativas, não medidas físicas.
 PONTOS_MODELO_FACE = np.array(
     [
         (0.0, 0.0, 0.0),          # ponta do nariz
@@ -43,7 +49,12 @@ PONTOS_MODELO_FACE = np.array(
     dtype=np.float32,
 )
 
+# No referencial local, o eixo Y cresce para baixo; o valor negativo eleva
+# o capacete relativamente à pose estimada da face.
 DESLOCAMENTO_VERTICAL_CAPACETE = -80.0
+
+# Geometria 3D de baixa complexidade: contorno do casco, costura central e pala.
+# Os vértices usam o mesmo referencial local do modelo facial.
 PONTOS_CAPACETE = np.array(
     [
         (-360, -180, -65), (-350, -270, -100), (-285, -365, -140),
@@ -61,18 +72,28 @@ PONTOS_CAPACETE = np.array(
 def desenhar_capacete_virtual(
     imagem, pontos_faciais, cor=(0, 200, 255), pontos_suavizados=None
 ):
+    """Estima a pose facial e desenha o capacete projetado na imagem.
+
+    Devolve os vértices projetados para suavização no frame seguinte ou None
+    se não for possível estimar uma pose válida.
+    """
     altura, largura = imagem.shape[:2]
 
     def ponto(indice):
         marco = pontos_faciais[indice]
         return np.array([marco.x * largura, marco.y * altura], dtype=float)
 
+    # O rastreio é executado sobre a imagem espelhada; desfaz-se o espelho em X
+    # para manter a correspondência com o referencial facial de referência.
     indices = (1, 152, 33, 263, 61, 291)
     pontos_imagem = []
     for indice in indices:
         x, y = ponto(indice)
         pontos_imagem.append((largura - 1 - x, y))
     pontos_imagem = np.array(pontos_imagem, dtype=np.float32)
+
+    # Aproximação intrínseca sem calibração: distância focal igual à largura
+    # da imagem, centro ótico no centro do frame e distorção nula.
     distancia_focal = float(largura)
     camera = np.array(
         [
@@ -83,6 +104,9 @@ def desenhar_capacete_virtual(
         dtype=np.float32,
     )
     distorcao = np.zeros((4, 1), dtype=np.float32)
+
+    # solvePnP ajusta rotação e translação para alinhar os pontos 3D de
+    # referência com os seis pontos faciais observados em 2D.
     pose_valida, rotacao, translacao = cv2.solvePnP(
         PONTOS_MODELO_FACE,
         pontos_imagem,
@@ -97,8 +121,10 @@ def desenhar_capacete_virtual(
         PONTOS_CAPACETE, rotacao, translacao, camera, distorcao
     )
     projetados = projetados.reshape(-1, 2)
+    # Reespelha os vértices projetados para a mesma orientação da imagem exibida.
     projetados[:, 0] = largura - 1 - projetados[:, 0]
     if pontos_suavizados is not None:
+        # Filtro exponencial: reduz jitter sem eliminar a resposta ao movimento.
         projetados = 0.65 * projetados + 0.35 * pontos_suavizados
     projetados = np.round(projetados).astype(np.int32)
 
@@ -156,11 +182,13 @@ def main():
 
             frame = cv2.flip(frame, 1)
 
-            # Pessoas (YOLO)
+            # A deteção de pessoas é desenhada primeiro para manter o capacete
+            # e os elementos da interface visualmente em primeiro plano.
             resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
             imagem = resultados[0].plot()
 
-            # Gestos (MediaPipe), sobre a imagem original
+            # MediaPipe recebe RGB; os timestamps monotónicos são necessários
+            # para a execução dos modelos no modo VIDEO.
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_imagem = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             instante = time.monotonic()
