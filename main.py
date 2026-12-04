@@ -6,29 +6,29 @@ import numpy as np
 from ultralytics import YOLO
 
 
-class GestoMantido:
-    def __init__(self, tempo_espera=0.6):
-        self.tempo_espera = tempo_espera
-        self.gesto_atual = None
-        self.inicio_gesto = None
-        self.acionado = False
+class GestoNoInicio:
+    def __init__(self, nome_gesto, tempo_liberacao=0.25):
+        self.nome_gesto = nome_gesto
+        self.tempo_liberacao = tempo_liberacao
+        self.ativo = False
+        self.inicio_liberacao = None
 
     def atualizar(self, gesto, instante):
-        if gesto != self.gesto_atual:
-            self.gesto_atual = gesto
-            self.inicio_gesto = instante if gesto is not None else None
-            self.acionado = False
-            return None
+        if gesto == self.nome_gesto:
+            self.inicio_liberacao = None
+            if not self.ativo:
+                self.ativo = True
+                return True
+            return False
 
-        if (
-            self.gesto_atual is not None
-            and not self.acionado
-            and instante - self.inicio_gesto >= self.tempo_espera
-        ):
-            self.acionado = True
-            return self.gesto_atual
+        if self.ativo:
+            if self.inicio_liberacao is None:
+                self.inicio_liberacao = instante
+            elif instante - self.inicio_liberacao >= self.tempo_liberacao:
+                self.ativo = False
+                self.inicio_liberacao = None
 
-        return None
+        return False
 
 
 def desenhar_capacete_virtual(imagem, pontos_faciais, cor=(0, 200, 255)):
@@ -93,7 +93,8 @@ def main():
         print("Não consegui abrir a câmara.")
         return
 
-    gesto_mantido = GestoMantido()
+    gesto_open_palm = GestoNoInicio("Open_Palm")
+    gesto_victory = GestoNoInicio("Victory")
     capacete_visivel = True
     cor_capacete = (0, 200, 255)
 
@@ -125,10 +126,11 @@ def main():
                 if resultado.gestures
                 else None
             )
-            gesto_acionado = gesto_mantido.atualizar(gesto, instante)
-            if gesto_acionado == "Open_Palm":
+            open_palm_acionado = gesto_open_palm.atualizar(gesto, instante)
+            victory_acionado = gesto_victory.atualizar(gesto, instante)
+            if open_palm_acionado:
                 capacete_visivel = not capacete_visivel
-            elif gesto_acionado == "Victory":
+            elif victory_acionado:
                 cor_capacete = (
                     (0, 255, 0)
                     if cor_capacete == (0, 200, 255)
@@ -141,11 +143,11 @@ def main():
                 )
 
             if gesto == "Open_Palm":
-                cv2.putText(imagem, "MAO ABERTA - MANTER PARA ALTERNAR",
+                cv2.putText(imagem, "MAO ABERTA - ALTERNAR CAPACETE",
                             (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                             (0, 255, 0), 2)
             elif gesto == "Victory":
-                cv2.putText(imagem, "Peace Sign - MANTER PARA MUDAR A COR",
+                cv2.putText(imagem, "PEACE SIGN - MUDAR COR",
                             (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                             (0, 255, 0), 2)
             nome_cor = "VERDE" if cor_capacete == (0, 255, 0) else "AMARELO"
