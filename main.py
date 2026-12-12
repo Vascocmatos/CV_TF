@@ -1,9 +1,24 @@
+import hashlib
+import shutil
+import tempfile
 import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
 
 import cv2
 import mediapipe as mp
 import numpy as np
 from ultralytics import YOLO
+
+
+URL_MODELO_CAPACETE = (
+    "https://huggingface.co/iam-tsr/yolov8n-helmet-detection/resolve/"
+    "59b68b03b60314badb0c19ebcc3b95baa8241cf8/best.pt"
+)
+HASH_MODELO_CAPACETE = (
+    "c8eb324e365cf4faeab491d9cc301535ec745171b55e8b1acadea62be5101a9d"
+)
 
 
 class GestoNoInicio:
@@ -32,6 +47,100 @@ class GestoNoInicio:
                 self.inicio_liberacao = None
 
         return False
+
+
+def classificar_classe_capacete(nome_classe):
+    """Converte os nomes do modelo num estado simples de uso de capacete."""
+    nome = nome_classe.casefold().replace("-", "_").replace(" ", "_")
+    if nome in ("helmet", "with_helmet", "withhelmet"):
+        return "helmet"
+    if nome in (
+        "no_helmet",
+        "nohelmet",
+        "without_helmet",
+        "withouthelmet",
+    ):
+        return "no_helmet"
+    return None
+
+
+def _sha256(caminho):
+    digest = hashlib.sha256()
+    with caminho.open("rb") as ficheiro:
+        for bloco in iter(lambda: ficheiro.read(1024 * 1024), b""):
+            digest.update(bloco)
+    return digest.hexdigest()
+
+
+def obter_caminho_modelo_capacete():
+    """Descarrega e valida o modelo PPE quando ainda não existe localmente."""
+    caminho = Path(__file__).resolve().parent / "weights" / "helmet_detector.pt"
+    if caminho.exists():
+        if _sha256(caminho) != HASH_MODELO_CAPACETE:
+            raise ValueError(
+                f"O ficheiro do modelo em {caminho} não corresponde ao modelo "
+                "esperado. Remove-o para voltar a descarregar uma cópia válida."
+            )
+        return caminho
+
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho_temporario = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=caminho.parent, suffix=".part", delete=False
+        ) as ficheiro_temporario:
+            caminho_temporario = Path(ficheiro_temporario.name)
+            with urlopen(URL_MODELO_CAPACETE, timeout=60) as resposta:
+                shutil.copyfileobj(resposta, ficheiro_temporario)
+
+        if _sha256(caminho_temporario) != HASH_MODELO_CAPACETE:
+            raise ValueError(
+                "O hash do modelo de capacete descarregado não corresponde "
+                "ao esperado; o ficheiro não será utilizado."
+            )
+
+        caminho_temporario.replace(caminho)
+        return caminho
+    except (OSError, URLError) as erro:
+        raise RuntimeError(
+            "Não foi possível descarregar o modelo de capacete. "
+            "Verifica a ligação à internet e tenta novamente."
+        ) from erro
+    finally:
+        if caminho_temporario is not None and caminho_temporario.exists():
+            caminho_temporario.unlink()
+
+
+def desenhar_deteccoes_capacete(imagem, resultado):
+    """Desenha as deteções de capacete e devolve a contagem por classe."""
+    contagem = {"helmet": 0, "no_helmet": 0}
+    nomes = {
+        "helmet": ("COM CAPACETE", (0, 200, 0)),
+        "no_helmet": ("SEM CAPACETE", (0, 0, 255)),
+    }
+
+    for caixa in resultado.boxes:
+        nome_classe = resultado.names[int(caixa.cls[0])]
+        estado = classificar_classe_capacete(nome_classe)
+        if estado is None:
+            continue
+
+        contagem[estado] += 1
+        rotulo, cor = nomes[estado]
+        x1, y1, x2, y2 = map(int, caixa.xyxy[0].tolist())
+        confianca = float(caixa.conf[0])
+        cv2.rectangle(imagem, (x1, y1), (x2, y2), cor, 2)
+        cv2.putText(
+            imagem,
+            f"{rotulo} {confianca:.2f}",
+            (x1, max(y1 - 8, 20)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            cor,
+            2,
+        )
+
+    return contagem
 
 
 # Modelo facial 3D de referência aproximado, centrado na ponta do nariz.
@@ -144,6 +253,7 @@ def desenhar_capacete_virtual(
 
 def main():
     modelo = YOLO("yolo26n.pt")
+    modelo_capacete = YOLO(str(obter_caminho_modelo_capacete()))
 
     opcoes_face = mp.tasks.vision.FaceLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(
@@ -167,7 +277,7 @@ def main():
 
     gesto_open_palm = GestoNoInicio("Open_Palm")
     gesto_victory = GestoNoInicio("Victory")
-    capacete_visivel = True
+    capacete_visivel = False
     cor_capacete = (0, 200, 255)
     pontos_capacete_suavizados = None
 
@@ -186,6 +296,12 @@ def main():
             # e os elementos da interface visualmente em primeiro plano.
             resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
             imagem = resultados[0].plot()
+            resultado_capacete = modelo_capacete(
+                frame, conf=0.35, verbose=False
+            )[0]
+            contagem_capacetes = desenhar_deteccoes_capacete(
+                imagem, resultado_capacete
+            )
 
             # MediaPipe recebe RGB; os timestamps monotónicos são necessários
             # para a execução dos modelos no modo VIDEO.
@@ -200,6 +316,17 @@ def main():
                 resultado.gestures[0][0].category_name
                 if resultado.gestures
                 else None
+            )
+            cv2.putText(
+                imagem,
+                "COM CAPACETE: "
+                f"{contagem_capacetes['helmet']} | SEM CAPACETE: "
+                f"{contagem_capacetes['no_helmet']}",
+                (20, 80),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (255, 255, 255),
+                2,
             )
             open_palm_acionado = gesto_open_palm.atualizar(gesto, instante)
             victory_acionado = gesto_victory.atualizar(gesto, instante)
