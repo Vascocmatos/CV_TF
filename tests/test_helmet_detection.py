@@ -189,6 +189,14 @@ class TestDetecaoCapacete(unittest.TestCase):
             main.deve_desenhar_capacete_virtual("no_helmet", False)
         )
 
+    def test_ciclo_de_cores_inclui_azul_e_volta_ao_inicio(self):
+        indices = [0]
+        for _ in range(len(main.CORES_CAPACETE)):
+            indices.append(main.proxima_cor_capacete(indices[-1]))
+
+        self.assertEqual(indices, [0, 1, 2, 0])
+        self.assertEqual(main.CORES_CAPACETE[2][0], "AZUL")
+
     def test_estado_por_rosto_exige_consenso_e_remove_virtual_com_capacete(self):
         suavizador = main.SuavizadorCapacetesVirtuais()
         suavizador.iniciar_frame(0.0)

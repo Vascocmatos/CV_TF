@@ -17,7 +17,7 @@ gestos numa imagem espelhada da webcam.
   independentes para cada pessoa.
 - Reconhecimento de gestos com o MediaPipe Gesture Recognizer:
   - `Open_Palm`: alterna a visibilidade dos capacetes virtuais elegíveis.
-  - `Victory`: alterna a cor dos capacetes virtuais entre amarelo e verde.
+  - `Victory`: alterna a cor dos capacetes virtuais entre amarelo, verde e azul.
 - Cada gesto gera uma ação na deteção inicial e só fica novamente ativo depois
   de deixar de ser reconhecido durante 0,25 segundos.
 - A imagem é espelhada para tornar a interação com a webcam mais intuitiva.

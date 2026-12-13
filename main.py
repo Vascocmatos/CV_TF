@@ -22,6 +22,15 @@ HASH_MODELO_CAPACETE = (
 )
 CONFIANCA_MINIMA_CAPACETE = 0.10
 CONFIANCA_CAPACETE_CONFIAVEL = 0.55
+CORES_CAPACETE = (
+    ("AMARELO", (0, 200, 255)),
+    ("VERDE", (0, 255, 0)),
+    ("AZUL", (255, 0, 0)),
+)
+
+
+def proxima_cor_capacete(indice_atual):
+    return (indice_atual + 1) % len(CORES_CAPACETE)
 
 
 class GestoNoInicio:
@@ -431,7 +440,7 @@ PONTOS_MODELO_FACE = np.array(
 
 # No referencial local, o eixo Y cresce para baixo; o valor negativo eleva
 # o capacete relativamente à pose estimada da face.
-DESLOCAMENTO_VERTICAL_CAPACETE = -80.0
+DESLOCAMENTO_VERTICAL_CAPACETE = -280.0
 
 # Geometria 3D de baixa complexidade: contorno do casco, costura central e pala.
 # Os vértices usam o mesmo referencial local do modelo facial.
@@ -551,7 +560,8 @@ def main():
     estabilizador_estado = EstabilizadorEstadoCapacete()
     suavizador_capacetes = SuavizadorCapacetesVirtuais()
     capacete_visivel = False
-    cor_capacete = (0, 200, 255)
+    indice_cor_capacete = 0
+    cor_capacete = CORES_CAPACETE[indice_cor_capacete][1]
 
     with (
         mp.tasks.vision.FaceLandmarker.create_from_options(opcoes_face) as face_landmarker,
@@ -597,11 +607,10 @@ def main():
             if open_palm_acionado:
                 capacete_visivel = not capacete_visivel
             elif victory_acionado:
-                cor_capacete = (
-                    (0, 255, 0)
-                    if cor_capacete == (0, 200, 255)
-                    else (0, 200, 255)
+                indice_cor_capacete = proxima_cor_capacete(
+                    indice_cor_capacete
                 )
+                cor_capacete = CORES_CAPACETE[indice_cor_capacete][1]
 
             rostos = resultado_face.face_landmarks
             estados_por_rosto = associar_deteccoes_aos_rostos(
@@ -653,7 +662,7 @@ def main():
                             (20, 155), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                             (0, 255, 0), 2)
 
-            nome_cor = "VERDE" if cor_capacete == (0, 255, 0) else "AMARELO"
+            nome_cor = CORES_CAPACETE[indice_cor_capacete][0]
             cv2.putText(imagem, "COR CAPACETE: " + nome_cor, (10, 420),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
             estado_virtual = (
