@@ -2,6 +2,7 @@ import hashlib
 import shutil
 import tempfile
 import time
+from collections import Counter, deque
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -19,6 +20,8 @@ URL_MODELO_CAPACETE = (
 HASH_MODELO_CAPACETE = (
     "c8eb324e365cf4faeab491d9cc301535ec745171b55e8b1acadea62be5101a9d"
 )
+CONFIANCA_MINIMA_CAPACETE = 0.10
+CONFIANCA_CAPACETE_CONFIAVEL = 0.55
 
 
 class GestoNoInicio:
@@ -113,10 +116,11 @@ def obter_caminho_modelo_capacete():
 
 def desenhar_deteccoes_capacete(imagem, resultado):
     """Desenha as deteções de capacete e devolve a contagem por classe."""
-    contagem = {"helmet": 0, "no_helmet": 0}
+    contagem = {"helmet": 0, "no_helmet": 0, "uncertain": 0}
     nomes = {
         "helmet": ("COM CAPACETE", (0, 200, 0)),
         "no_helmet": ("SEM CAPACETE", (0, 0, 255)),
+        "uncertain": ("INCERTO", (0, 165, 255)),
     }
 
     for caixa in resultado.boxes:
@@ -125,14 +129,17 @@ def desenhar_deteccoes_capacete(imagem, resultado):
         if estado is None:
             continue
 
-        contagem[estado] += 1
-        rotulo, cor = nomes[estado]
         x1, y1, x2, y2 = map(int, caixa.xyxy[0].tolist())
         confianca = float(caixa.conf[0])
+        if confianca < CONFIANCA_CAPACETE_CONFIAVEL:
+            estado = "uncertain"
+
+        contagem[estado] += 1
+        rotulo, cor = nomes[estado]
         cv2.rectangle(imagem, (x1, y1), (x2, y2), cor, 2)
         cv2.putText(
             imagem,
-            f"{rotulo} {confianca:.2f}",
+            f"{rotulo} SCORE {confianca:.2f}",
             (x1, max(y1 - 8, 20)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,
@@ -141,6 +148,120 @@ def desenhar_deteccoes_capacete(imagem, resultado):
         )
 
     return contagem
+
+
+def estado_candidato_capacete(contagem):
+    """Prioriza qualquer deteção sem capacete para não ocultar um risco."""
+    if contagem["no_helmet"]:
+        return "no_helmet"
+    if contagem["helmet"]:
+        return "helmet"
+    return "uncertain"
+
+
+class EstabilizadorEstadoCapacete:
+    """Exige consenso temporal antes de confirmar o estado apresentado."""
+
+    def __init__(self):
+        self.historico = deque()
+
+    def atualizar(self, estado, instante):
+        self.historico.append((instante, estado))
+        while self.historico and instante - self.historico[0][0] > 0.8:
+            self.historico.popleft()
+
+        if len(self.historico) < 5:
+            return "analyzing"
+
+        votos = Counter(estado_frame for _, estado_frame in self.historico)
+        estado_majoritario, numero_votos = votos.most_common(1)[0]
+        if numero_votos / len(self.historico) < 0.75:
+            return "confirming"
+        return estado_majoritario
+
+
+def desenhar_painel_estado_capacete(imagem, estado, contagem):
+    """Apresenta o resultado principal e as contagens sem tapar o frame todo."""
+    altura, largura = imagem.shape[:2]
+    direita = min(largura - 10, 620)
+    baixo = min(altura - 10, 126)
+    esquerda = 10
+    topo = 10
+
+    cores = {
+        "helmet": (50, 180, 50),
+        "no_helmet": (40, 40, 230),
+        "uncertain": (0, 165, 255),
+        "confirming": (0, 190, 255),
+        "analyzing": (190, 190, 190),
+    }
+    rotulos = {
+        "helmet": "CAPACETE DETETADO",
+        "no_helmet": "SEM CAPACETE",
+        "uncertain": "INCONCLUSIVO",
+        "confirming": "A CONFIRMAR",
+        "analyzing": "A ANALISAR",
+    }
+
+    largura_painel = max(0, direita - esquerda)
+    altura_painel = max(0, baixo - topo)
+    camada = imagem.copy()
+    cv2.rectangle(
+        camada,
+        (esquerda, topo),
+        (direita, baixo),
+        (24, 24, 24),
+        -1,
+    )
+    cv2.addWeighted(camada, 0.78, imagem, 0.22, 0, imagem)
+    cor = cores[estado]
+    cv2.rectangle(
+        imagem,
+        (esquerda, topo),
+        (esquerda + 7, baixo),
+        cor,
+        -1,
+    )
+
+    cv2.putText(
+        imagem,
+        "ESTADO DA DETECAO",
+        (esquerda + 20, topo + 25),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.48,
+        (220, 220, 220),
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        imagem,
+        rotulos[estado],
+        (esquerda + 20, topo + 62),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.9 if largura_painel >= 380 else 0.7,
+        cor,
+        2,
+        cv2.LINE_AA,
+    )
+
+    if sum(contagem.values()) == 0:
+        detalhe = "Sem deteccoes nesta imagem"
+    else:
+        detalhe = (
+            f"Com capacete: {contagem['helmet']}  |  "
+            f"Sem capacete: {contagem['no_helmet']}  |  "
+            f"Incertas: {contagem['uncertain']}"
+        )
+    cv2.putText(
+        imagem,
+        detalhe,
+        (esquerda + 20, topo + altura_painel - 13),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.48 if largura_painel >= 430 else 0.38,
+        (235, 235, 235),
+        1,
+        cv2.LINE_AA,
+    )
 
 
 # Modelo facial 3D de referência aproximado, centrado na ponta do nariz.
@@ -277,6 +398,7 @@ def main():
 
     gesto_open_palm = GestoNoInicio("Open_Palm")
     gesto_victory = GestoNoInicio("Victory")
+    estabilizador_estado = EstabilizadorEstadoCapacete()
     capacete_visivel = False
     cor_capacete = (0, 200, 255)
     pontos_capacete_suavizados = None
@@ -297,7 +419,7 @@ def main():
             resultados = modelo(frame, classes=[0], conf=0.5, verbose=False)
             imagem = resultados[0].plot()
             resultado_capacete = modelo_capacete(
-                frame, conf=0.35, verbose=False
+                frame, conf=CONFIANCA_MINIMA_CAPACETE, verbose=False
             )[0]
             contagem_capacetes = desenhar_deteccoes_capacete(
                 imagem, resultado_capacete
@@ -317,16 +439,11 @@ def main():
                 if resultado.gestures
                 else None
             )
-            cv2.putText(
-                imagem,
-                "COM CAPACETE: "
-                f"{contagem_capacetes['helmet']} | SEM CAPACETE: "
-                f"{contagem_capacetes['no_helmet']}",
-                (20, 80),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                (255, 255, 255),
-                2,
+            estado_capacete = estabilizador_estado.atualizar(
+                estado_candidato_capacete(contagem_capacetes), instante
+            )
+            desenhar_painel_estado_capacete(
+                imagem, estado_capacete, contagem_capacetes
             )
             open_palm_acionado = gesto_open_palm.atualizar(gesto, instante)
             victory_acionado = gesto_victory.atualizar(gesto, instante)

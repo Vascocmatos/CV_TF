@@ -27,6 +27,14 @@ O detetor classifica as regiões como `With Helmet` ou `Without Helmet`, que
 são apresentadas como “COM CAPACETE” e “SEM CAPACETE”. Não existe uma classe
 independente para a cabeça. A contagem apresentada é de deteções, não uma
 garantia de que todas as pessoas foram encontradas ou classificadas.
+Deteções com score inferior a 0,55 são assinaladas a laranja como “INCERTO”;
+o score é a confiança do modelo e não uma probabilidade calibrada. Se não
+houver deteções, o estado geral também aparece como “INCERTO”, nunca como
+“SEM CAPACETE”.
+O painel principal só confirma um estado quando pelo menos 75% das observações
+dos últimos 0,8 segundos concordam. Durante mudanças ou resultados instáveis,
+mostra “A CONFIRMAR”; deteções simultâneas com e sem capacete dão prioridade
+ao aviso “SEM CAPACETE”.
 
 ## Como é estimada e desenhada a pose
 
@@ -43,8 +51,9 @@ garantia de que todas as pessoas foram encontradas ou classificadas.
 
 Em paralelo, um segundo modelo YOLO classifica regiões como `With Helmet` ou
 `Without Helmet` e desenha uma caixa verde ou vermelha, respetivamente.
-O peso do modelo é descarregado automaticamente na primeira execução e o seu
-SHA-256 é validado antes de ser carregado.
+Deteções acima do limiar mínimo de 0,10 mas abaixo de 0,55 são desenhadas a
+laranja como incertas. O peso do modelo é descarregado automaticamente na
+primeira execução e o seu SHA-256 é validado antes de ser carregado.
 
 Esta abordagem acompanha a orientação da cabeça, não o movimento isolado dos
 olhos. A geometria é aproximada e não é um modelo 3D completo com textura,
@@ -68,6 +77,9 @@ iluminação ou tratamento de oclusão.
   A ausência de uma deteção não prova que uma pessoa esteja sem capacete. Esta
   funcionalidade é uma demonstração e não deve ser usada como sistema de
   segurança certificado.
+- Melhorar a precisão do modelo para a webcam e o ambiente específicos exige
+  exemplos representativos anotados e uma avaliação; os limiares apenas
+  controlam quando a aplicação apresenta uma deteção como incerta.
 
 ## Requisitos
 

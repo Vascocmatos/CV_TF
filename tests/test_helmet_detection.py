@@ -11,9 +11,9 @@ import main
 
 
 class CaixaFalsa:
-    def __init__(self, classe, coordenadas):
+    def __init__(self, classe, coordenadas, confianca=0.9):
         self.cls = np.array([classe])
-        self.conf = np.array([0.9])
+        self.conf = np.array([confianca])
         self.xyxy = np.array([coordenadas])
 
 
@@ -37,7 +37,51 @@ class TestDetecaoCapacete(unittest.TestCase):
         )
         self.assertIsNone(main.classificar_classe_capacete("person"))
 
-    def test_desenha_e_conta_apenas_classes_de_capacete(self):
+    def test_marca_deteccoes_com_baixa_confianca_como_incertas(self):
+        imagem = np.zeros((100, 100, 3), dtype=np.uint8)
+        resultado = ResultadoFalso(
+            [
+                CaixaFalsa(0, [10, 10, 40, 40], confianca=0.54),
+                CaixaFalsa(1, [50, 10, 80, 40], confianca=0.55),
+            ]
+        )
+
+        contagem = main.desenhar_deteccoes_capacete(imagem, resultado)
+
+        self.assertEqual(
+            contagem, {"helmet": 0, "no_helmet": 1, "uncertain": 1}
+        )
+
+    def test_nao_conclui_sem_capacete_quando_nao_ha_deteccoes(self):
+        self.assertEqual(
+            main.estado_candidato_capacete(
+                {"helmet": 0, "no_helmet": 0, "uncertain": 0}
+            ),
+            "uncertain",
+        )
+
+    def test_estabiliza_estado_e_evitar_troca_com_detecoes_alternadas(self):
+        estabilizador = main.EstabilizadorEstadoCapacete()
+        instante = 0.0
+        estados = []
+
+        for _ in range(10):
+            estados.append(estabilizador.atualizar("helmet", instante))
+            instante += 0.05
+        for _ in range(4):
+            estados.append(estabilizador.atualizar("no_helmet", instante))
+            instante += 0.05
+
+        self.assertEqual(estados[9], "helmet")
+        self.assertEqual(estados[-1], "confirming")
+
+    def test_sem_capacete_tem_prioridade_em_deteccao_mista(self):
+        estado = main.estado_candidato_capacete(
+            {"helmet": 1, "no_helmet": 1, "uncertain": 0}
+        )
+        self.assertEqual(estado, "no_helmet")
+
+    def test_desenha_e_conta_classes_de_capacete(self):
         imagem = np.zeros((100, 100, 3), dtype=np.uint8)
         resultado = ResultadoFalso(
             [
@@ -49,7 +93,19 @@ class TestDetecaoCapacete(unittest.TestCase):
 
         contagem = main.desenhar_deteccoes_capacete(imagem, resultado)
 
-        self.assertEqual(contagem, {"helmet": 1, "no_helmet": 1})
+        self.assertEqual(
+            contagem, {"helmet": 1, "no_helmet": 1, "uncertain": 0}
+        )
+
+    def test_desenha_painel_estado(self):
+        imagem = np.zeros((480, 640, 3), dtype=np.uint8)
+        main.desenhar_painel_estado_capacete(
+            imagem,
+            "no_helmet",
+            {"helmet": 0, "no_helmet": 1, "uncertain": 0},
+        )
+
+        self.assertTrue(np.any(imagem))
 
     def test_descarrega_modelo_e_confirma_hash(self):
         conteudo = b"pesos de teste"
