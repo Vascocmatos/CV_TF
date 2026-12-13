@@ -7,8 +7,8 @@ gestos numa imagem espelhada da webcam.
 ## Funcionalidades
 
 - Deteção de pessoas com o modelo YOLO26n pré-treinado.
-- Deteção de regiões com capacete e sem capacete com um modelo YOLOv8n
-  pré-treinado.
+- Deteção de cabeças sem capacete e capacetes com um modelo YOLO26n ajustado
+  aos dados do projeto.
 - Deteção facial com o MediaPipe Face Landmarker.
 - Capacete virtual opcional desenhado sobre a cabeça. Só aparece em rostos
   associados a uma deteção fiável de “sem capacete”; é ocultado para deteções
@@ -24,10 +24,14 @@ gestos numa imagem espelhada da webcam.
 - O capacete virtual inicia oculto para não tapar o capacete real detetado.
   Os gestos controlam todos os capacetes virtuais elegíveis em conjunto.
 
-O detetor classifica as regiões como `With Helmet` ou `Without Helmet`, que
-são apresentadas como “COM CAPACETE” e “SEM CAPACETE”. Não existe uma classe
-independente para a cabeça. A contagem apresentada é de deteções, não uma
-garantia de que todas as pessoas foram encontradas ou classificadas.
+O modelo treinado para este projeto classifica as regiões como `head`,
+`helmet` e `person`. Neste dataset, `head` representa uma cabeça sem capacete
+e `helmet` representa um capacete; a classe `person` continua a ser ignorada
+pelo detetor PPE, porque a aplicação já usa YOLO26n para detetar pessoas. A
+Para cada rosto detetado, a aplicação associa as caixas que caem na sua região
+da cabeça e apresenta apenas a caixa com maior confiança; uma caixa não pode
+ser atribuída a mais do que um rosto. As contagens são, assim, por rosto
+associado e não garantem que todas as pessoas foram encontradas ou classificadas.
 Deteções com score inferior a 0,55 são assinaladas a laranja como “INCERTO”;
 o score é a confiança do modelo e não uma probabilidade calibrada. Se não
 houver deteções, o estado geral também aparece como “INCERTO”, nunca como
@@ -56,11 +60,14 @@ ao aviso “SEM CAPACETE”.
    do rosto nos últimos 0,8 segundos; uma deteção “com capacete” remove o
    capacete virtual imediatamente.
 
-Em paralelo, um segundo modelo YOLO classifica regiões como `With Helmet` ou
-`Without Helmet` e desenha uma caixa verde ou vermelha, respetivamente.
+Em paralelo, o modelo YOLO treinado deteta cabeças sem capacete (`head`) e
+capacetes (`helmet`). Quando há várias caixas associadas ao mesmo rosto, só é
+desenhada a de maior confiança; as caixas não associadas a um rosto detetado não
+são apresentadas. A caixa escolhida é vermelha ou verde, respetivamente.
 Deteções acima do limiar mínimo de 0,10 mas abaixo de 0,55 são desenhadas a
 laranja como incertas. O peso do modelo é descarregado automaticamente na
-primeira execução e o seu SHA-256 é validado antes de ser carregado.
+primeira execução e o seu SHA-256 é validado antes de ser carregado, caso os
+pesos treinados localmente não estejam disponíveis.
 
 Esta abordagem acompanha a orientação da cabeça, não o movimento isolado dos
 olhos. A geometria é aproximada e não é um modelo 3D completo com textura,
@@ -115,6 +122,11 @@ python -m venv .venv
   publicado com licença MIT no
   [Hugging Face](https://huggingface.co/iam-tsr/yolov8n-helmet-detection).
   Os pesos são obtidos de uma revisão fixa e validados por SHA-256.
+- Se existir, a aplicação prefere o checkpoint treinado em
+  `runs/detect/runs/detect/hard_hat_v1/weights/best.pt`; também procura uma
+  execução em `runs/detect/hard_hat_v1/weights/best.pt` e
+  `weights/helmet_detector_trained.pt`. Este checkpoint tem as classes `head`,
+  `helmet` e `person`.
 - `face_landmarker.task`: incluído no repositório. [Origem oficial do modelo](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task).
 - `gesture_recognizer.task`: descarregar na [documentação do MediaPipe Gesture Recognizer](https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer),
   na secção *Models*, e colocar junto ao `main.py`.

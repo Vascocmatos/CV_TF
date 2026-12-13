@@ -1,2 +1,3 @@
 /weights/helmet_detector.pt
 /weights/*.part
+/runs/

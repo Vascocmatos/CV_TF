@@ -20,6 +20,23 @@ URL_MODELO_CAPACETE = (
 HASH_MODELO_CAPACETE = (
     "c8eb324e365cf4faeab491d9cc301535ec745171b55e8b1acadea62be5101a9d"
 )
+CAMINHOS_MODELO_CAPACETE_TREINADO = (
+    Path(__file__).resolve().parent
+    / "runs"
+    / "detect"
+    / "runs"
+    / "detect"
+    / "hard_hat_v1"
+    / "weights"
+    / "best.pt",
+    Path(__file__).resolve().parent
+    / "runs"
+    / "detect"
+    / "hard_hat_v1"
+    / "weights"
+    / "best.pt",
+    Path(__file__).resolve().parent / "weights" / "helmet_detector_trained.pt",
+)
 CONFIANCA_MINIMA_CAPACETE = 0.10
 CONFIANCA_CAPACETE_CONFIAVEL = 0.55
 CORES_CAPACETE = (
@@ -67,6 +84,7 @@ def classificar_classe_capacete(nome_classe):
     if nome in ("helmet", "with_helmet", "withhelmet"):
         return "helmet"
     if nome in (
+        "head",
         "no_helmet",
         "nohelmet",
         "without_helmet",
@@ -85,7 +103,11 @@ def _sha256(caminho):
 
 
 def obter_caminho_modelo_capacete():
-    """Descarrega e valida o modelo PPE quando ainda não existe localmente."""
+    """Prefere os pesos treinados localmente e valida o fallback descarregado."""
+    for caminho_treinado in CAMINHOS_MODELO_CAPACETE_TREINADO:
+        if caminho_treinado.is_file():
+            return caminho_treinado
+
     caminho = Path(__file__).resolve().parent / "weights" / "helmet_detector.pt"
     if caminho.exists():
         if _sha256(caminho) != HASH_MODELO_CAPACETE:
@@ -182,8 +204,8 @@ def limites_rosto(pontos_faciais, largura, altura):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def associar_deteccoes_aos_rostos(rostos, deteccoes, largura, altura):
-    """Associa cada caixa de cabeça à face mais próxima."""
+def selecionar_deteccoes_por_rosto(rostos, deteccoes, largura, altura):
+    """Seleciona no máximo uma deteção por rosto, privilegiando a confiança."""
     regioes_cabeca = []
     for rosto in rostos:
         x1, y1, x2, y2 = limites_rosto(rosto, largura, altura)
@@ -202,7 +224,8 @@ def associar_deteccoes_aos_rostos(rostos, deteccoes, largura, altura):
             )
         )
 
-    estados_por_rosto = [[] for _ in rostos]
+    deteccoes_por_rosto = [None for _ in rostos]
+    pontuacoes_por_rosto = [None for _ in rostos]
     for deteccao in deteccoes:
         x1, y1, x2, y2 = deteccao["caixa"]
         centro_x = (x1 + x2) / 2
@@ -219,18 +242,28 @@ def associar_deteccoes_aos_rostos(rostos, deteccoes, largura, altura):
                 candidatos.append((distancia, indice))
 
         if candidatos:
-            _, indice_rosto = min(candidatos)
-            estados_por_rosto[indice_rosto].append(deteccao["estado"])
+            distancia, indice_rosto = min(candidatos)
+            pontuacao = (
+                deteccao["confianca"],
+                deteccao["estado"] != "uncertain",
+                -distancia,
+            )
+            pontuacao_atual = pontuacoes_por_rosto[indice_rosto]
+            if pontuacao_atual is None or pontuacao > pontuacao_atual:
+                deteccoes_por_rosto[indice_rosto] = deteccao
+                pontuacoes_por_rosto[indice_rosto] = pontuacao
 
-    estados = []
-    for deteccoes_rosto in estados_por_rosto:
-        if "helmet" in deteccoes_rosto:
-            estados.append("helmet")
-        elif "no_helmet" in deteccoes_rosto:
-            estados.append("no_helmet")
-        else:
-            estados.append("uncertain")
-    return estados
+    return deteccoes_por_rosto
+
+
+def associar_deteccoes_aos_rostos(rostos, deteccoes, largura, altura):
+    deteccoes_por_rosto = selecionar_deteccoes_por_rosto(
+        rostos, deteccoes, largura, altura
+    )
+    return [
+        deteccao["estado"] if deteccao is not None else "uncertain"
+        for deteccao in deteccoes_por_rosto
+    ]
 
 
 class SuavizadorCapacetesVirtuais:
@@ -584,9 +617,6 @@ def main():
             deteccoes_capacete = extrair_deteccoes_capacete(
                 resultado_capacete
             )
-            contagem_capacetes = desenhar_deteccoes_capacete(
-                imagem, deteccoes_capacete
-            )
 
             # MediaPipe recebe RGB; os timestamps monotónicos são necessários
             # para a execução dos modelos no modo VIDEO.
@@ -613,9 +643,24 @@ def main():
                 cor_capacete = CORES_CAPACETE[indice_cor_capacete][1]
 
             rostos = resultado_face.face_landmarks
-            estados_por_rosto = associar_deteccoes_aos_rostos(
-                rostos, deteccoes_capacete, frame.shape[1], frame.shape[0]
+            deteccoes_por_rosto = selecionar_deteccoes_por_rosto(
+                rostos,
+                deteccoes_capacete,
+                frame.shape[1],
+                frame.shape[0],
             )
+            deteccoes_selecionadas = [
+                deteccao
+                for deteccao in deteccoes_por_rosto
+                if deteccao is not None
+            ]
+            contagem_capacetes = desenhar_deteccoes_capacete(
+                imagem, deteccoes_selecionadas
+            )
+            estados_por_rosto = [
+                deteccao["estado"] if deteccao is not None else "uncertain"
+                for deteccao in deteccoes_por_rosto
+            ]
             suavizador_capacetes.iniciar_frame(instante)
             for rosto, estado_rosto in zip(rostos, estados_por_rosto):
                 limites = limites_rosto(

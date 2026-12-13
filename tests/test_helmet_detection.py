@@ -18,7 +18,13 @@ class CaixaFalsa:
 
 
 class ResultadoFalso:
-    names = {0: "With Helmet", 1: "Without Helmet", 2: "person"}
+    names = {
+        0: "With Helmet",
+        1: "Without Helmet",
+        2: "person",
+        3: "head",
+        4: "helmet",
+    }
 
     def __init__(self, caixas):
         self.boxes = caixas
@@ -41,7 +47,24 @@ class TestDetecaoCapacete(unittest.TestCase):
         self.assertEqual(
             main.classificar_classe_capacete("No-Helmet"), "no_helmet"
         )
+        self.assertEqual(main.classificar_classe_capacete("head"), "no_helmet")
         self.assertIsNone(main.classificar_classe_capacete("person"))
+
+    def test_interpreta_classes_do_modelo_treinado(self):
+        resultado = ResultadoFalso(
+            [
+                CaixaFalsa(3, [10, 10, 40, 40]),
+                CaixaFalsa(4, [50, 10, 80, 40]),
+                CaixaFalsa(2, [10, 50, 80, 90]),
+            ]
+        )
+
+        deteccoes = main.extrair_deteccoes_capacete(resultado)
+
+        self.assertEqual(
+            [deteccao["estado"] for deteccao in deteccoes],
+            ["no_helmet", "helmet"],
+        )
 
     def test_marca_deteccoes_com_baixa_confianca_como_incertas(self):
         imagem = np.zeros((100, 100, 3), dtype=np.uint8)
@@ -152,6 +175,34 @@ class TestDetecaoCapacete(unittest.TestCase):
 
         self.assertEqual(estados.count("no_helmet"), 1)
 
+    def test_seleciona_apenas_deteccao_mais_confiante_por_rosto(self):
+        rosto = [
+            MarcoFalso(0.20, 0.33),
+            MarcoFalso(0.30, 0.67),
+        ]
+        resultado = ResultadoFalso(
+            [
+                CaixaFalsa(0, [45, 20, 55, 40], confianca=0.82),
+                CaixaFalsa(1, [46, 21, 56, 41], confianca=0.93),
+            ]
+        )
+        deteccoes = main.extrair_deteccoes_capacete(resultado)
+
+        selecionadas = main.selecionar_deteccoes_por_rosto(
+            [rosto], deteccoes, largura=200, altura=120
+        )
+        imagem = np.zeros((120, 200, 3), dtype=np.uint8)
+        contagem = main.desenhar_deteccoes_capacete(
+            imagem, [deteccao for deteccao in selecionadas if deteccao]
+        )
+
+        self.assertEqual(len([d for d in selecionadas if d]), 1)
+        self.assertEqual(selecionadas[0]["estado"], "no_helmet")
+        self.assertEqual(selecionadas[0]["confianca"], 0.93)
+        self.assertEqual(
+            contagem, {"helmet": 0, "no_helmet": 1, "uncertain": 0}
+        )
+
     def test_suavizacao_tem_pistas_separadas_para_varios_rostos(self):
         suavizador = main.SuavizadorCapacetesVirtuais()
         suavizador.iniciar_frame(0.0)
@@ -239,6 +290,7 @@ class TestDetecaoCapacete(unittest.TestCase):
             ficheiro_main = Path(temporario) / "main.py"
             with (
                 patch.object(main, "__file__", str(ficheiro_main)),
+                patch.object(main, "CAMINHOS_MODELO_CAPACETE_TREINADO", ()),
                 patch.object(main, "URL_MODELO_CAPACETE", "https://example.test/model.pt"),
                 patch.object(main, "HASH_MODELO_CAPACETE", hash_valido),
                 patch.object(main, "urlopen", return_value=BytesIO(conteudo)),
@@ -246,6 +298,35 @@ class TestDetecaoCapacete(unittest.TestCase):
                 caminho = main.obter_caminho_modelo_capacete()
 
             self.assertEqual(caminho.read_bytes(), conteudo)
+
+    def test_prefere_checkpoint_treinado_se_existir(self):
+        with TemporaryDirectory() as temporario:
+            pasta_projeto = Path(temporario)
+            caminho_treinado = (
+                pasta_projeto
+                / "runs"
+                / "detect"
+                / "runs"
+                / "detect"
+                / "hard_hat_v1"
+                / "weights"
+                / "best.pt"
+            )
+            caminho_treinado.parent.mkdir(parents=True)
+            caminho_treinado.write_bytes(b"checkpoint treinado")
+
+            with (
+                patch.object(
+                    main,
+                    "CAMINHOS_MODELO_CAPACETE_TREINADO",
+                    (caminho_treinado,),
+                ),
+                patch.object(main, "urlopen") as urlopen,
+            ):
+                caminho = main.obter_caminho_modelo_capacete()
+
+            self.assertEqual(caminho, caminho_treinado)
+            urlopen.assert_not_called()
 
     def test_rejeita_modelo_com_hash_invalido(self):
         conteudo = b"pesos de teste"
@@ -255,6 +336,7 @@ class TestDetecaoCapacete(unittest.TestCase):
             ficheiro_main = Path(temporario) / "main.py"
             with (
                 patch.object(main, "__file__", str(ficheiro_main)),
+                patch.object(main, "CAMINHOS_MODELO_CAPACETE_TREINADO", ()),
                 patch.object(main, "URL_MODELO_CAPACETE", "https://example.test/model.pt"),
                 patch.object(main, "HASH_MODELO_CAPACETE", hash_invalido),
                 patch.object(main, "urlopen", return_value=BytesIO(conteudo)),
