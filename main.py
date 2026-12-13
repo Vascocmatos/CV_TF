@@ -114,7 +114,30 @@ def obter_caminho_modelo_capacete():
             caminho_temporario.unlink()
 
 
-def desenhar_deteccoes_capacete(imagem, resultado):
+def extrair_deteccoes_capacete(resultado):
+    """Extrai classe, score e caixa de cada deteção relevante."""
+    deteccoes = []
+    for caixa in resultado.boxes:
+        nome_classe = resultado.names[int(caixa.cls[0])]
+        estado = classificar_classe_capacete(nome_classe)
+        if estado is None:
+            continue
+
+        confianca = float(caixa.conf[0])
+        if confianca < CONFIANCA_CAPACETE_CONFIAVEL:
+            estado = "uncertain"
+        coordenadas = tuple(map(int, caixa.xyxy[0].tolist()))
+        deteccoes.append(
+            {
+                "estado": estado,
+                "confianca": confianca,
+                "caixa": coordenadas,
+            }
+        )
+    return deteccoes
+
+
+def desenhar_deteccoes_capacete(imagem, deteccoes):
     """Desenha as deteções de capacete e devolve a contagem por classe."""
     contagem = {"helmet": 0, "no_helmet": 0, "uncertain": 0}
     nomes = {
@@ -123,17 +146,10 @@ def desenhar_deteccoes_capacete(imagem, resultado):
         "uncertain": ("INCERTO", (0, 165, 255)),
     }
 
-    for caixa in resultado.boxes:
-        nome_classe = resultado.names[int(caixa.cls[0])]
-        estado = classificar_classe_capacete(nome_classe)
-        if estado is None:
-            continue
-
-        x1, y1, x2, y2 = map(int, caixa.xyxy[0].tolist())
-        confianca = float(caixa.conf[0])
-        if confianca < CONFIANCA_CAPACETE_CONFIAVEL:
-            estado = "uncertain"
-
+    for deteccao in deteccoes:
+        estado = deteccao["estado"]
+        confianca = deteccao["confianca"]
+        x1, y1, x2, y2 = deteccao["caixa"]
         contagem[estado] += 1
         rotulo, cor = nomes[estado]
         cv2.rectangle(imagem, (x1, y1), (x2, y2), cor, 2)
@@ -148,6 +164,140 @@ def desenhar_deteccoes_capacete(imagem, resultado):
         )
 
     return contagem
+
+
+def limites_rosto(pontos_faciais, largura, altura):
+    """Obtém os limites da face em píxeis a partir dos marcos normalizados."""
+    xs = [marco.x * largura for marco in pontos_faciais]
+    ys = [marco.y * altura for marco in pontos_faciais]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def associar_deteccoes_aos_rostos(rostos, deteccoes, largura, altura):
+    """Associa cada caixa de cabeça à face mais próxima."""
+    regioes_cabeca = []
+    for rosto in rostos:
+        x1, y1, x2, y2 = limites_rosto(rosto, largura, altura)
+        largura_face = max(x2 - x1, 1.0)
+        altura_face = max(y2 - y1, 1.0)
+        regioes_cabeca.append(
+            (
+                x1 - largura_face * 0.5,
+                y1 - altura_face * 0.9,
+                x2 + largura_face * 0.5,
+                y1 + altura_face * 0.8,
+                (x1 + x2) / 2,
+                y1 + altura_face * 0.1,
+                largura_face,
+                altura_face,
+            )
+        )
+
+    estados_por_rosto = [[] for _ in rostos]
+    for deteccao in deteccoes:
+        x1, y1, x2, y2 = deteccao["caixa"]
+        centro_x = (x1 + x2) / 2
+        centro_y = (y1 + y2) / 2
+        candidatos = []
+
+        for indice, regiao in enumerate(regioes_cabeca):
+            rx1, ry1, rx2, ry2, centro_face_x, centro_cabeca_y, fw, fh = regiao
+            if rx1 <= centro_x <= rx2 and ry1 <= centro_y <= ry2:
+                distancia = (
+                    abs(centro_x - centro_face_x) / fw
+                    + abs(centro_y - centro_cabeca_y) / fh
+                )
+                candidatos.append((distancia, indice))
+
+        if candidatos:
+            _, indice_rosto = min(candidatos)
+            estados_por_rosto[indice_rosto].append(deteccao["estado"])
+
+    estados = []
+    for deteccoes_rosto in estados_por_rosto:
+        if "helmet" in deteccoes_rosto:
+            estados.append("helmet")
+        elif "no_helmet" in deteccoes_rosto:
+            estados.append("no_helmet")
+        else:
+            estados.append("uncertain")
+    return estados
+
+
+class SuavizadorCapacetesVirtuais:
+    """Mantém a suavização associada à face correta entre frames."""
+
+    def __init__(self):
+        self.pistas = {}
+        self.proximo_id = 0
+        self.usadas_no_frame = set()
+
+    def iniciar_frame(self, instante):
+        self.usadas_no_frame.clear()
+        expiradas = [
+            identificador
+            for identificador, pista in self.pistas.items()
+            if instante - pista["instante"] > 1.0
+        ]
+        for identificador in expiradas:
+            del self.pistas[identificador]
+
+    def obter_pontos_anteriores(self, centro, instante, largura):
+        centro = np.asarray(centro, dtype=np.float32)
+        candidatos = []
+        for identificador, pista in self.pistas.items():
+            if identificador in self.usadas_no_frame:
+                continue
+            distancia = float(np.linalg.norm(centro - pista["centro"]))
+            if distancia <= max(40.0, largura * 0.12):
+                candidatos.append((distancia, identificador))
+
+        if candidatos:
+            _, identificador = min(candidatos)
+            pista = self.pistas[identificador]
+        else:
+            identificador = self.proximo_id
+            self.proximo_id += 1
+            pista = {
+                "centro": centro,
+                "pontos": None,
+                "instante": instante,
+                "estados": deque(),
+            }
+            self.pistas[identificador] = pista
+
+        pista["centro"] = centro
+        pista["instante"] = instante
+        self.usadas_no_frame.add(identificador)
+        return identificador, pista["pontos"]
+
+    def atualizar_estado(self, identificador, estado, instante):
+        pista = self.pistas[identificador]
+        if estado == "helmet":
+            pista["estados"].clear()
+            return "helmet"
+
+        pista["estados"].append((instante, estado))
+        while (
+            pista["estados"]
+            and instante - pista["estados"][0][0] > 0.8
+        ):
+            pista["estados"].popleft()
+
+        if len(pista["estados"]) < 5:
+            return "uncertain"
+
+        votos = Counter(estado_frame for _, estado_frame in pista["estados"])
+        if votos["no_helmet"] / len(pista["estados"]) >= 0.75:
+            return "no_helmet"
+        return "uncertain"
+
+    def guardar_pontos(self, identificador, pontos):
+        self.pistas[identificador]["pontos"] = pontos
+
+
+def deve_desenhar_capacete_virtual(estado_rosto, capacete_visivel):
+    return capacete_visivel and estado_rosto == "no_helmet"
 
 
 def estado_candidato_capacete(contagem):
@@ -381,7 +531,7 @@ def main():
             model_asset_path="face_landmarker.task"
         ),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
-        num_faces=1,
+        num_faces=10,
     )
 
     opcoes = mp.tasks.vision.GestureRecognizerOptions(
@@ -399,9 +549,9 @@ def main():
     gesto_open_palm = GestoNoInicio("Open_Palm")
     gesto_victory = GestoNoInicio("Victory")
     estabilizador_estado = EstabilizadorEstadoCapacete()
+    suavizador_capacetes = SuavizadorCapacetesVirtuais()
     capacete_visivel = False
     cor_capacete = (0, 200, 255)
-    pontos_capacete_suavizados = None
 
     with (
         mp.tasks.vision.FaceLandmarker.create_from_options(opcoes_face) as face_landmarker,
@@ -421,8 +571,11 @@ def main():
             resultado_capacete = modelo_capacete(
                 frame, conf=CONFIANCA_MINIMA_CAPACETE, verbose=False
             )[0]
+            deteccoes_capacete = extrair_deteccoes_capacete(
+                resultado_capacete
+            )
             contagem_capacetes = desenhar_deteccoes_capacete(
-                imagem, resultado_capacete
+                imagem, deteccoes_capacete
             )
 
             # MediaPipe recebe RGB; os timestamps monotónicos são necessários
@@ -439,12 +592,6 @@ def main():
                 if resultado.gestures
                 else None
             )
-            estado_capacete = estabilizador_estado.atualizar(
-                estado_candidato_capacete(contagem_capacetes), instante
-            )
-            desenhar_painel_estado_capacete(
-                imagem, estado_capacete, contagem_capacetes
-            )
             open_palm_acionado = gesto_open_palm.atualizar(gesto, instante)
             victory_acionado = gesto_victory.atualizar(gesto, instante)
             if open_palm_acionado:
@@ -456,33 +603,65 @@ def main():
                     else (0, 200, 255)
                 )
 
-            if capacete_visivel and resultado_face.face_landmarks:
-                pontos_capacete_suavizados = desenhar_capacete_virtual(
-                    imagem,
-                    resultado_face.face_landmarks[0],
-                    cor_capacete,
-                    pontos_capacete_suavizados,
+            rostos = resultado_face.face_landmarks
+            estados_por_rosto = associar_deteccoes_aos_rostos(
+                rostos, deteccoes_capacete, frame.shape[1], frame.shape[0]
+            )
+            suavizador_capacetes.iniciar_frame(instante)
+            for rosto, estado_rosto in zip(rostos, estados_por_rosto):
+                limites = limites_rosto(
+                    rosto, frame.shape[1], frame.shape[0]
                 )
-            else:
-                pontos_capacete_suavizados = None
+                centro_rosto = (
+                    (limites[0] + limites[2]) / 2,
+                    (limites[1] + limites[3]) / 2,
+                )
+                identificador, pontos_anteriores = (
+                    suavizador_capacetes.obter_pontos_anteriores(
+                        centro_rosto, instante, frame.shape[1]
+                    )
+                )
+                estado_rosto = suavizador_capacetes.atualizar_estado(
+                    identificador, estado_rosto, instante
+                )
+                if not deve_desenhar_capacete_virtual(
+                    estado_rosto, capacete_visivel
+                ):
+                    continue
+
+                pontos = desenhar_capacete_virtual(
+                    imagem,
+                    rosto,
+                    cor_capacete,
+                    pontos_anteriores,
+                )
+                suavizador_capacetes.guardar_pontos(identificador, pontos)
+
+            estado_capacete = estabilizador_estado.atualizar(
+                estado_candidato_capacete(contagem_capacetes), instante
+            )
+            desenhar_painel_estado_capacete(
+                imagem, estado_capacete, contagem_capacetes
+            )
 
             if gesto == "Open_Palm":
                 cv2.putText(imagem, "MAO ABERTA - ALTERNAR CAPACETE",
-                            (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                            (20, 155), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                             (0, 255, 0), 2)
             elif gesto == "Victory":
                 cv2.putText(imagem, "PEACE SIGN - MUDAR COR",
-                            (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                            (20, 155), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                             (0, 255, 0), 2)
+
             nome_cor = "VERDE" if cor_capacete == (0, 255, 0) else "AMARELO"
             cv2.putText(imagem, "COR CAPACETE: " + nome_cor, (10, 420),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
-            estado_capacete = (
-                "CAPACETE VIRTUAL: VISIVEL"
+            estado_virtual = (
+                "VIRTUAL: ATIVO (SO SEM CAPACETE DETETADO)"
                 if capacete_visivel
-                else "CAPACETE VIRTUAL: OCULTO"
+                else "VIRTUAL: DESATIVADO"
             )
-            cv2.putText(imagem, estado_capacete, (10, 450),
+            cv2.putText(imagem, estado_virtual, (10, 450),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
 
             cv2.imshow("Posto de Seguranca", imagem)

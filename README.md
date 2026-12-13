@@ -10,18 +10,19 @@ gestos numa imagem espelhada da webcam.
 - Deteção de regiões com capacete e sem capacete com um modelo YOLOv8n
   pré-treinado.
 - Deteção facial com o MediaPipe Face Landmarker.
-- Capacete virtual opcional desenhado sobre a cabeça. A sua forma 2D é obtida pela
-  projeção de uma geometria 3D simples, permitindo acompanhar a posição e a
-  orientação estimada da cabeça: rotação lateral, inclinação e movimento para
-  cima/baixo.
+- Capacete virtual opcional desenhado sobre a cabeça. Só aparece em rostos
+  associados a uma deteção fiável de “sem capacete”; é ocultado para deteções
+  “com capacete” e quando o resultado é incerto.
+- Deteção de até dez rostos na imagem, com capacetes virtuais e suavização
+  independentes para cada pessoa.
 - Reconhecimento de gestos com o MediaPipe Gesture Recognizer:
-  - `Open_Palm`: alterna a visibilidade do capacete.
-  - `Victory`: alterna a cor do capacete entre amarelo e verde.
+  - `Open_Palm`: alterna a visibilidade dos capacetes virtuais elegíveis.
+  - `Victory`: alterna a cor dos capacetes virtuais entre amarelo e verde.
 - Cada gesto gera uma ação na deteção inicial e só fica novamente ativo depois
   de deixar de ser reconhecido durante 0,25 segundos.
 - A imagem é espelhada para tornar a interação com a webcam mais intuitiva.
 - O capacete virtual inicia oculto para não tapar o capacete real detetado.
-  `Open_Palm` continua a alternar a sua visibilidade e `Victory` a sua cor.
+  Os gestos controlam todos os capacetes virtuais elegíveis em conjunto.
 
 O detetor classifica as regiões como `With Helmet` ou `Without Helmet`, que
 são apresentadas como “COM CAPACETE” e “SEM CAPACETE”. Não existe uma classe
@@ -48,6 +49,12 @@ ao aviso “SEM CAPACETE”.
    suavizados entre frames para reduzir tremores.
 4. O casco virtual é preenchido com transparência e desenhado por cima da
    imagem da deteção de pessoas quando está visível.
+5. A deteção de capacete é associada ao rosto mais próximo. O capacete virtual
+   só é desenhado quando esse rosto é classificado como “sem capacete”; estados
+   “com capacete” ou incertos nunca recebem o capacete virtual.
+   A deteção “sem capacete” tem de se manter em pelo menos 75% das observações
+   do rosto nos últimos 0,8 segundos; uma deteção “com capacete” remove o
+   capacete virtual imediatamente.
 
 Em paralelo, um segundo modelo YOLO classifica regiões como `With Helmet` ou
 `Without Helmet` e desenha uma caixa verde ou vermelha, respetivamente.
@@ -77,6 +84,9 @@ iluminação ou tratamento de oclusão.
   A ausência de uma deteção não prova que uma pessoa esteja sem capacete. Esta
   funcionalidade é uma demonstração e não deve ser usada como sistema de
   segurança certificado.
+- A associação entre caixas de capacete e rostos é geométrica e pode falhar
+  quando as pessoas estão muito próximas, parcialmente tapadas ou fora do
+  enquadramento.
 - Melhorar a precisão do modelo para a webcam e o ambiente específicos exige
   exemplos representativos anotados e uma avaliação; os limiares apenas
   controlam quando a aplicação apresenta uma deteção como incerta.

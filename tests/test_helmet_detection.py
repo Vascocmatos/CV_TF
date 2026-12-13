@@ -24,6 +24,12 @@ class ResultadoFalso:
         self.boxes = caixas
 
 
+class MarcoFalso:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+
 class TestDetecaoCapacete(unittest.TestCase):
     def test_classifica_rotulos_do_modelo(self):
         self.assertEqual(main.classificar_classe_capacete("helmet"), "helmet")
@@ -46,7 +52,8 @@ class TestDetecaoCapacete(unittest.TestCase):
             ]
         )
 
-        contagem = main.desenhar_deteccoes_capacete(imagem, resultado)
+        deteccoes = main.extrair_deteccoes_capacete(resultado)
+        contagem = main.desenhar_deteccoes_capacete(imagem, deteccoes)
 
         self.assertEqual(
             contagem, {"helmet": 0, "no_helmet": 1, "uncertain": 1}
@@ -91,11 +98,120 @@ class TestDetecaoCapacete(unittest.TestCase):
             ]
         )
 
-        contagem = main.desenhar_deteccoes_capacete(imagem, resultado)
+        deteccoes = main.extrair_deteccoes_capacete(resultado)
+        contagem = main.desenhar_deteccoes_capacete(imagem, deteccoes)
 
         self.assertEqual(
             contagem, {"helmet": 1, "no_helmet": 1, "uncertain": 0}
         )
+
+    def test_associa_estado_certo_a_cada_rosto(self):
+        rostos = [
+            [
+                MarcoFalso(0.20, 0.33),
+                MarcoFalso(0.30, 0.67),
+            ],
+            [
+                MarcoFalso(0.70, 0.33),
+                MarcoFalso(0.80, 0.67),
+            ],
+        ]
+        resultado = ResultadoFalso(
+            [
+                CaixaFalsa(0, [45, 20, 55, 40]),
+                CaixaFalsa(1, [145, 20, 155, 40]),
+            ]
+        )
+        deteccoes = main.extrair_deteccoes_capacete(resultado)
+
+        estados = main.associar_deteccoes_aos_rostos(
+            rostos, deteccoes, largura=200, altura=120
+        )
+
+        self.assertEqual(estados, ["helmet", "no_helmet"])
+
+    def test_nao_associa_a_mesma_deteccao_a_varios_rostos(self):
+        rostos = [
+            [
+                MarcoFalso(0.20, 0.33),
+                MarcoFalso(0.30, 0.67),
+            ],
+            [
+                MarcoFalso(0.35, 0.33),
+                MarcoFalso(0.45, 0.67),
+            ],
+        ]
+        resultado = ResultadoFalso(
+            [CaixaFalsa(1, [65, 20, 75, 40])]
+        )
+        deteccoes = main.extrair_deteccoes_capacete(resultado)
+
+        estados = main.associar_deteccoes_aos_rostos(
+            rostos, deteccoes, largura=200, altura=120
+        )
+
+        self.assertEqual(estados.count("no_helmet"), 1)
+
+    def test_suavizacao_tem_pistas_separadas_para_varios_rostos(self):
+        suavizador = main.SuavizadorCapacetesVirtuais()
+        suavizador.iniciar_frame(0.0)
+        primeiro_id, _ = suavizador.obter_pontos_anteriores(
+            (50, 60), 0.0, largura=200
+        )
+        segundo_id, _ = suavizador.obter_pontos_anteriores(
+            (150, 60), 0.0, largura=200
+        )
+        suavizador.guardar_pontos(primeiro_id, np.array([[1.0, 1.0]]))
+        suavizador.guardar_pontos(segundo_id, np.array([[2.0, 2.0]]))
+
+        suavizador.iniciar_frame(0.1)
+        id_segundo, pontos_segundo = suavizador.obter_pontos_anteriores(
+            (151, 60), 0.1, largura=200
+        )
+        id_primeiro, pontos_primeiro = suavizador.obter_pontos_anteriores(
+            (51, 60), 0.1, largura=200
+        )
+
+        self.assertEqual(id_primeiro, primeiro_id)
+        self.assertEqual(id_segundo, segundo_id)
+        np.testing.assert_array_equal(pontos_primeiro, [[1.0, 1.0]])
+        np.testing.assert_array_equal(pontos_segundo, [[2.0, 2.0]])
+
+    def test_virtual_so_e_elegivel_para_rosto_confirmado_sem_capacete(self):
+        self.assertTrue(
+            main.deve_desenhar_capacete_virtual("no_helmet", True)
+        )
+        self.assertFalse(main.deve_desenhar_capacete_virtual("helmet", True))
+        self.assertFalse(
+            main.deve_desenhar_capacete_virtual("uncertain", True)
+        )
+        self.assertFalse(
+            main.deve_desenhar_capacete_virtual("no_helmet", False)
+        )
+
+    def test_estado_por_rosto_exige_consenso_e_remove_virtual_com_capacete(self):
+        suavizador = main.SuavizadorCapacetesVirtuais()
+        suavizador.iniciar_frame(0.0)
+        identificador, _ = suavizador.obter_pontos_anteriores(
+            (50, 60), 0.0, largura=200
+        )
+
+        estados = [
+            suavizador.atualizar_estado(
+                identificador, "no_helmet", instante
+            )
+            for instante in (0.0, 0.1, 0.2, 0.3)
+        ]
+        estado_confirmado = suavizador.atualizar_estado(
+            identificador, "no_helmet", 0.4
+        )
+        estado_com_capacete = suavizador.atualizar_estado(
+            identificador, "helmet", 0.5
+        )
+
+        self.assertEqual(estados, ["uncertain"] * 4)
+        self.assertEqual(estado_confirmado, "no_helmet")
+        self.assertEqual(estado_com_capacete, "helmet")
 
     def test_desenha_painel_estado(self):
         imagem = np.zeros((480, 640, 3), dtype=np.uint8)
